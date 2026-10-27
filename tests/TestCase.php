@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Orchestra\Testbench\Attributes\WithMigration;
 use Orchestra\Testbench\Concerns\WithWorkbench;
+use RingleSoft\LaravelProcessApproval\Contracts\ApprovableModel;
 use RingleSoft\LaravelProcessApproval\LaravelProcessApprovalServiceProvider;
 use Illuminate\Contracts\Config\Repository;
 use Workbench\App\Models\User;
@@ -68,6 +69,8 @@ class TestCase extends OrchestraTestCase
                 'prefix'   => '',
             ]);
             $config->set('process_approval.users_model', User::class);
+            // Required by the `web` middleware (cookie encryption) used by the approval routes
+            $config->set('app.key', 'base64:' . base64_encode(str_repeat('a', 32)));
 
             //
 
@@ -92,5 +95,22 @@ class TestCase extends OrchestraTestCase
             }
             Auth::login(User::find(1));
         }
+    }
+
+    /**
+     * Log in a user holding the role of the model's next approval step
+     * @param ApprovableModel $model
+     * @return User
+     */
+    public function actingAsNextApprover(ApprovableModel $model): User
+    {
+        $roleId = $model->nextApprovalStep()->role_id;
+        $user = User::query()->whereHas('roles', static fn($q) => $q->where('id', $roleId))->first();
+        if (!$user) {
+            $user = User::query()->create(['name' => "Approver $roleId", 'email' => "approver$roleId@test.com", 'password' => bcrypt('secret')]);
+            $user->roles()->sync([$roleId]);
+        }
+        Auth::login($user);
+        return $user;
     }
 }

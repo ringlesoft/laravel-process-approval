@@ -59,6 +59,7 @@ class ApprovalProcessTest extends TestCase
         TestModel::seedSteps();
         $testModel = TestModel::readyForApproval();
         $testModel->approve("I Approve this");
+        $this->actingAsNextApprover($testModel);
         $testModel->reject("I Reject this");
         $approvedCount = ProcessApproval::where('approval_action', ApprovalActionEnum::APPROVED->value)->count();
         $rejectedCount = ProcessApproval::where('approval_action', ApprovalActionEnum::REJECTED->value)->count();

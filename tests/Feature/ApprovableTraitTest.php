@@ -98,6 +98,7 @@ class ApprovableTraitTest extends TestCase
         $testModel = TestModel::readyForApproval();
         $testModel->approve('I Approve this as first person');
         $testModel->refresh();
+        $this->actingAsNextApprover($testModel);
         $comment = 'I Return this';
         $approval = $testModel->return($comment);
         $this->assertInstanceOf(ProcessApproval::class, $approval);
@@ -138,6 +139,7 @@ class ApprovableTraitTest extends TestCase
         $testModel = TestModel::readyForApproval();
         $testModel->approve('First approval');
         $testModel->refresh();
+        $this->actingAsNextApprover($testModel);
         $testModel->approve('Second approval');
         $testModel->refresh();
         $testModel->undoLastApproval();
@@ -177,6 +179,7 @@ class ApprovableTraitTest extends TestCase
         $testModel = TestModel::readyForApproval();
         $approvalSteps = $testModel->approvalFlowSteps();
         foreach ($approvalSteps as $step) {
+            $this->actingAsNextApprover($testModel);
             $testModel->approve('Approval for step: ' . $step->id);
             $testModel->refresh();
         }
@@ -217,6 +220,7 @@ class ApprovableTraitTest extends TestCase
         $testModel = TestModel::readyForApproval();
         $testModel->approve('First approval');
         $testModel->refresh();
+        $this->actingAsNextApprover($testModel);
         $testModel->return('Returned');
         $testModel->refresh();
         $this->assertTrue($testModel->isReturned());

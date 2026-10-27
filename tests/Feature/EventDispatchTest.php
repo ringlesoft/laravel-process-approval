@@ -64,6 +64,7 @@ class EventDispatchTest extends TestCase
         $testModel = TestModel::readyForApproval();
         $testModel->approve('I Approve this');
         $testModel->refresh();
+        $this->actingAsNextApprover($testModel);
         Event::fake();
         $testModel->return('I Return this');
         Event::assertDispatched(ProcessReturnedEvent::class);
@@ -74,8 +75,10 @@ class EventDispatchTest extends TestCase
         $testModel = TestModel::readyForApproval();
         $testModel->approve('First approval');
         $testModel->refresh();
+        $this->actingAsNextApprover($testModel);
         $testModel->approve('Second approval');
         $testModel->refresh();
+        $this->actingAsNextApprover($testModel);
         Event::fake();
         $testModel->approve('Last approval');
         $testModel->refresh();
