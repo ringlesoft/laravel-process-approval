@@ -28,17 +28,16 @@
     ],
     "require": {
         "php": ">=8.1",
-        "illuminate/auth": "^10|^11|^12",
-        "illuminate/broadcasting": "^10|^11|^12",
-        "illuminate/database": "^10|^11|^12",
-        "illuminate/routing": "^10|^11|^12"
+        "illuminate/auth": "^10|^11|^12|^13",
+        "illuminate/broadcasting": "^10|^11|^12|^13",
+        "illuminate/database": "^10|^11|^12|^13",
+        "illuminate/routing": "^10|^11|^12|^13"
     },
     "require-dev": {
         "roave/security-advisories": "dev-latest",
         "orchestra/testbench": "^9.1",
         "nunomaduro/collision": "^8.1",
         "spatie/laravel-permission": "^6.9"
-
     },
     "extra": {
         "laravel": {
@@ -48,8 +47,7 @@
             "aliases": {
                 "ProcessApproval": "RingleSoft\\LaravelProcessApproval\\Facade"
             },
-            "dont-discover": [
-            ]
+            "dont-discover": []
         }
     },
     "branches": {
@@ -57,7 +55,7 @@
             "name": "master"
         }
     },
-    "version": "1.1.4",
+    "version": "1.2.0",
     "minimum-stability": "dev",
     "prefer-stable": true,
     "autoload-dev": {
