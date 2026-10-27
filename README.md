@@ -69,7 +69,7 @@ php artisan vendor:publish --provider="RingleSoft\LaravelProcessApproval\Laravel
 
 #### 3. Run migration:
 
-The package comes with four migration files. Run artisan migrate command before you start using the package.
+The package comes with a set of migration files. Run artisan migrate command before you start using the package.
 
 ```bash
 php artisan migrate
@@ -122,6 +122,14 @@ php artisan process-approval:flow list
 ```
 
 This will show a list of all available flows and steps
+
+#### vi. Creating flows for a group (optional)
+
+A model can have different approval steps depending on a condition (see [Flow Groups](#flow-groups)). To create a flow for a group, pass the `--group` option:
+
+```bash
+php artisan process-approval:flow add FundRequest --group=high-value
+```
 
 ## Usage
 
@@ -474,6 +482,8 @@ This package adds multiple helper methods to the approvable models. These includ
   This method must be implemented and must return true for the last approval to be successful. Otherwise, the last
   approval will be rolled back.
 - `getNextApprovers(): Collection`: Returns a list of users that are capable of approving the model at its current step.
+- `approvalFlowGroup(): ?string`: Override this method to choose the [flow group](#flow-groups) of a record. Returns `null` (the default flow) unless overridden.
+- `refreshApprovalSteps(): bool`: Re-evaluates the flow group of a record that is not yet submitted and rebuilds its steps. See [Flow Groups](#flow-groups).
 
 #### Relations
 - `approvals(): morphMany` - Returns all approvals of the model
@@ -484,11 +494,12 @@ This package adds multiple helper methods to the approvable models. These includ
 If you want to seed your approval flows to the database, this package provides a static method `makeApprovable(): bool` to create a new approval flow for a model. 
 This method can be used to seed the database with the necessary approval flows and steps for a model. 
 
-The method accepts two parameters:
+The method accepts three parameters:
 
 
 - `$steps`: An array defining the roles to be used as approval steps.
 - `$name`: (optional) The name of the approval flow.
+- `$group`: (optional) The [group](#flow-groups) of the approval flow. Leave empty for the default flow.
 
 #### Basic usage:
 When the first parameter is a flat array of integers, the method creates a new approval flow with the array items as `role_id` and sets `ApprovalTypeEnum::APPROVE` as the default action for each step.
@@ -525,6 +536,65 @@ When the first parameter is an array of arrays, the method creates a new approva
 ```
 This option enables you to create a flow with multiple steps for the same role, each step having a different action or occurrence.
 > **Note:** If you are using the Laravel's DatabaseSeeder, make sure to remove the `use WithoutModelEvents;` to be able to use the `makeApprovable()` method.
+
+## Flow Groups
+By default, a model has one approval flow, and every record of that model goes through the same steps.
+When different records of the same model need different steps (for example, requests above a certain amount need extra approvers),
+you can create several flows for the model, each identified by a `group`, and let the model choose the group of each record.
+
+#### 1. Create the flows
+The flow without a group is the default flow of the model. Create additional flows by giving them a group:
+
+```bash
+php artisan process-approval:flow add FundRequest                      # default flow
+php artisan process-approval:flow add FundRequest --group=high-value   # flow for the "high-value" group
+```
+Or from code (seeders):
+```php
+FundRequest::makeApprovable([1, 2], group: null);          // default flow
+FundRequest::makeApprovable([1, 2, 5], group: 'high-value');
+
+// or through the service
+ProcessApproval::createFlow('Fund Request (high-value)', FundRequest::class, 'high-value');
+```
+Then add steps to each flow as usual (`process-approval:step add`).
+A model can have only one flow per group (and one default flow). Groups are compared as given (after trimming), so keep the casing consistent.
+
+#### 2. Choose the group of a record
+Override `approvalFlowGroup()` in your model and return the group of the flow the record should follow:
+
+```php
+class FundRequest extends Model implements ApprovableModel
+{
+    use Approvable;
+
+    public function approvalFlowGroup(): ?string
+    {
+        return $this->amount >= 10_000 ? 'high-value' : null;
+    }
+}
+```
+
+- The group is resolved when the record is created, and the steps are then fixed for that record (like they are for models without groups).
+  Changing the flows later does not affect records that were already created.
+- If no flow exists for the returned group, the record follows the default flow. A group flow that exists but has no steps is respected, and the record does not require approval.
+- Models that don't override `approvalFlowGroup()` always use the default flow and are not affected by flows with a group.
+
+#### 3. When the group changes before submission
+If the values `approvalFlowGroup()` depends on are edited after the record was created (for example, the amount), call `refreshApprovalSteps()` to rebuild the steps:
+
+```php
+$fundRequest->update(['amount' => 25_000]);
+$fundRequest->refreshApprovalSteps(); // true when the steps were rebuilt
+```
+It only works for records that are not yet submitted and have no approval history. Otherwise, it returns `false` and does nothing.
+
+#### 4. Other helpers
+- `FundRequest::approvalFlow('high-value')` returns the flow of a group (without an argument, it returns the default flow).
+- `FundRequest::requiresApproval('high-value')` checks if a group requires approval (falls back to the default flow when the group has no flow).
+
+> **Upgrading:** Flow groups need a new migration (`6_add_group_to_process_approval_flows_table`) that adds a nullable `group` column to `process_approval_flows`. Existing flows keep working and become the default flows.
+> Run `php artisan migrate`. If you published the migrations, publish them again (`--tag=approvals-migrations` or `--tag=approvals-migrations-uuids`) to get the new file.
 
 ## Multi-Tenancy
 This package supports multi-tenancy by configuring a column in the users table. You can specify the column name using the `multi_tenancy_field` configuration option. 
