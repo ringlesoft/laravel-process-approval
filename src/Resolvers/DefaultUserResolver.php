@@ -15,6 +15,7 @@ class DefaultUserResolver implements UserResolver
 {
     public function resolve(Request|null $request = null): Authenticatable|null
     {
-        return $request ? $request->user() : Auth::user();
+        // Outside HTTP requests (console, queues, tests) the request has no user resolver, so fall back to the guard
+        return $request?->user() ?? Auth::user();
     }
 }
