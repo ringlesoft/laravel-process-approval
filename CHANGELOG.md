@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
 - The approval HTTP endpoints only accept a `model_name` that implements `ApprovableModel`
 - `submit()` checks the creator against the submitting user instead of `Auth::id()`
 - The bundled approval action views no longer send a `user_id` field
+### Fixed
+- Rolling back the tenant migration failed on SQLite because the `tenant_id` index wasn't dropped before the column
 - `approve()`, `reject()`, `return()` and `discard()` now throw `UnauthorizedApproverException` when the acting user doesn't hold the role of the current step (previously this was only checked in the UI)
 - `getNextApprovers()` returns an empty collection when there is no next step
 
