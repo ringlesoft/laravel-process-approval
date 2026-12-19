@@ -6,6 +6,7 @@ use Exception;
 use Illuminate\Console\Command;
 use Illuminate\Support\Str;
 use RingleSoft\LaravelProcessApproval\Facades\ProcessApproval;
+use RingleSoft\LaravelProcessApproval\Models\ProcessApprovalFlow;
 use function Laravel\Prompts\alert;
 use function Laravel\Prompts\info;
 use function Laravel\Prompts\select;
@@ -19,7 +20,7 @@ class FlowCommand extends Command
      *
      * @var string
      */
-    protected $signature = 'process-approval:flow {action} {params?}';
+    protected $signature = 'process-approval:flow {action} {params?} {--group= : The group of the flow (for models with multiple approval flows)}';
 
     /**
      * The console command description.
@@ -38,7 +39,7 @@ class FlowCommand extends Command
                 $model = $this->argument('params')
                     ??
                     text("Enter the name of the model you want to make approvable", 'ModelName');
-                $this->addFlow($model);
+                $this->addFlow($model, $this->option('group'));
                 break;
             case 'remove':
                 $flowsArray = ProcessApproval::flows()
@@ -58,17 +59,20 @@ class FlowCommand extends Command
     /**
      * Create a new approval flow
      * @param $modelName
+     * @param string|null $group
      * @return bool
      */
-    private function addFlow($modelName): bool
+    private function addFlow($modelName, ?string $group = null): bool
     {
         if (!Str::contains($modelName, '\\')) {
             $modelName = config('process_approval.models_path') . "\\$modelName";
         }
+        $group = ProcessApprovalFlow::normalizeGroup($group);
         try {
             ProcessApproval::createFlow(
-                name: Str::of($modelName)->afterLast('\\')->snake(' ')->title()->toString(),
-                modelClass: $modelName
+                name: Str::of($modelName)->afterLast('\\')->snake(' ')->title()->toString() . ($group !== null ? " ({$group})" : ''),
+                modelClass: $modelName,
+                group: $group
             );
             info("$modelName created successfully!");
         } catch (Exception $e) {
