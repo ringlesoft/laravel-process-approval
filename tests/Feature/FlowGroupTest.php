@@ -6,6 +6,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use RingleSoft\LaravelProcessApproval\Enums\ApprovalStatusEnum;
 use RingleSoft\LaravelProcessApproval\Exceptions\ApprovalFlowExistsException;
@@ -56,6 +57,75 @@ class FlowGroupTest extends TestCase
         $migration->down();
         $this->assertFalse(Schema::hasColumn('process_approval_flows', 'group'));
         $migration->up();
+    }
+
+    // ---------- migration 6 has not run (1.1 schema) ----------
+
+    private function migration6(): object
+    {
+        return include __DIR__ . '/../../database/migrations/6_add_group_to_process_approval_flows_table.php';
+    }
+
+    public function testBehavesLikeBeforeWhenGroupMigrationHasNotRun(): void
+    {
+        $this->login();
+        Log::spy();
+        $migration = $this->migration6();
+        $migration->down();
+        $this->assertFalse(Schema::hasColumn('process_approval_flows', 'group'));
+
+        // Default flows work (seeding, lookups, requiresApproval, duplicate guard)
+        GroupedTestModel::seedDefault();
+        $this->assertCount(3, GroupedTestModel::approvalFlow()->steps);
+        $this->assertTrue(GroupedTestModel::requiresApproval());
+        $this->assertNull(GroupedTestModel::approvalFlow('high-value'));
+        try {
+            (new ProcessApproval())->createFlow('dup', GroupedTestModel::class);
+            $this->fail('Expected ApprovalFlowExistsException');
+        } catch (ApprovalFlowExistsException) {
+        }
+
+        // A model whose hook asks for a group simply follows the default flow
+        $big = GroupedTestModel::make(9000);
+        $this->assertSame([1, 2, 3], $big->snapshotRoleIds());
+        $this->assertSame([1, 2, 3], $big->approvalFlowSteps()->pluck('role_id')->all());
+
+        // The whole lifecycle works
+        $big->submit();
+        $big = $big->fresh();
+        foreach ([1, 2, 3] as $role) {
+            $this->actingAsNextApprover($big);
+            $big->approve();
+            $big = $big->fresh();
+        }
+        $this->assertTrue($big->isApprovalCompleted());
+
+        // Groups cannot be created yet and say why
+        try {
+            (new ProcessApproval())->createFlow('High', GroupedTestModel::class, 'high-value');
+            $this->fail('Expected RuntimeException');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('php artisan migrate', $e->getMessage());
+        }
+        $this->assertFalse(Schema::hasColumn('process_approval_flows', 'group'));
+
+        // One warning per process, not one per query
+        Log::shouldHaveReceived('warning')->once();
+
+        // Running the migration enables groups without a restart
+        $migration->up();
+        (new ProcessApproval())->createFlow('High', GroupedTestModel::class, 'high-value');
+        $this->assertNotNull(GroupedTestModel::approvalFlow('high-value'));
+        $this->assertNotNull(GroupedTestModel::approvalFlow(), 'Existing flow stays the default flow');
+    }
+
+    public function testGroupedFlowsAreIgnoredByPlainModelsWithoutMigrationToo(): void
+    {
+        $this->migration6()->down();
+        TestModel::seedSteps();
+        $model = TestModel::createSample()->refresh();
+        $this->assertSame([1, 2, 3], collect($model->approvalStatus->steps)->pluck('role_id')->all());
+        $this->migration6()->up();
     }
 
     // ---------- creating flows ----------
