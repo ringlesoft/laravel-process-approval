@@ -1,6 +1,24 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+### Added
+- `RoleResolver` contract and `DefaultRoleResolver`, configurable via `process_approval.role_resolver`, as the single point for resolving the role applicable to an approval step
+- `UserResolver` contract and `DefaultUserResolver`, configurable via `process_approval.user_resolver`, as the single point for resolving the user acting on approvals
+- Flow groups: a model can have multiple approval flows, each identified by a nullable `group`, and choose the flow of each record by overriding `approvalFlowGroup()`. Flows without a group remain the default flow, so existing setups are unaffected
+- `refreshApprovalSteps()` rebuilds the steps of a record that is not yet submitted after its flow group changed
+- Optional `$group` argument for `createFlow()`, `makeApprovable()`, `approvalFlow()` and `requiresApproval()`, and a `--group` option for `process-approval:flow add`
+- New migration `6_add_group_to_process_approval_flows_table` (run `php artisan migrate`, and publish the migrations again if you published them)
+### Changed
+- The approval HTTP endpoints always act as the resolved (authenticated) user. The `user_id` request field is ignored, and requests without a user get a 401 response
+- The approval HTTP endpoints only accept a `model_name` that implements `ApprovableModel`
+- `submit()` checks the creator against the submitting user instead of `Auth::id()`
+- The bundled approval action views no longer send a `user_id` field
+### Fixed
+- Rolling back the tenant migration failed on SQLite because the `tenant_id` index wasn't dropped before the column
+- `approve()`, `reject()`, `return()` and `discard()` now throw `UnauthorizedApproverException` when the acting user doesn't hold the role of the current step (previously this was only checked in the UI)
+- `getNextApprovers()` returns an empty collection when there is no next step
+
 ## [1.1.2] - 2025-08-11
 ### Added
 - Blade template updates and approval action improvements

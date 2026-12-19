@@ -43,10 +43,12 @@ class ProcessApproval implements ProcessApprovalContract
 
     /**
      * @inheritDoc
+     * @param string|null $group Optional group of the flow. A model can have one flow per group,
+     * plus one default flow (without a group)
      * @throws ApprovalFlowExistsException
      * @throws ApprovalFlowModelDoesNotExistsException
      */
-    public function createFlow(string $name, string $modelClass): ProcessApprovalFlow
+    public function createFlow(string $name, string $modelClass, ?string $group = null): ProcessApprovalFlow
     {
         if (!Str::contains($modelClass, '\\')) {
             $modelClass = config('process_approval.models_path') . "\\{$modelClass}";
@@ -54,12 +56,17 @@ class ProcessApproval implements ProcessApprovalContract
         if (!class_exists($modelClass)) {
             throw ApprovalFlowModelDoesNotExistsException::create($modelClass);
         }
-        if(ProcessApprovalFlow::query()->where('approvable_type', trim($modelClass, '\\'))->exists()) {
-            throw ApprovalFlowExistsException::create($name, $modelClass);
+        $group = ProcessApprovalFlow::normalizeGroup($group);
+        if (ProcessApprovalFlow::query()
+            ->where('approvable_type', trim($modelClass, '\\'))
+            ->forGroup($group)
+            ->exists()) {
+            throw ApprovalFlowExistsException::create($name, $modelClass, $group);
         }
         return ProcessApprovalFlow::create([
             'name' => $name,
             'approvable_type' => get_class(new $modelClass()),
+            'group' => $group,
         ]);
     }
 

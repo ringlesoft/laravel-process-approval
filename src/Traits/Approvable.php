@@ -10,12 +10,13 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RingleSoft\LaravelProcessApproval\Contracts\ApprovableModel;
+use RingleSoft\LaravelProcessApproval\Contracts\RoleResolver;
+use RingleSoft\LaravelProcessApproval\Contracts\UserResolver;
 use RingleSoft\LaravelProcessApproval\DataObjects\ApprovalStatusStepData;
 use RingleSoft\LaravelProcessApproval\Enums\ApprovalActionEnum;
 use RingleSoft\LaravelProcessApproval\Enums\ApprovalStatusEnum;
@@ -31,6 +32,7 @@ use RingleSoft\LaravelProcessApproval\Exceptions\ApprovalsPausedException;
 use RingleSoft\LaravelProcessApproval\Exceptions\NoFurtherApprovalStepsException;
 use RingleSoft\LaravelProcessApproval\Exceptions\RequestAlreadySubmittedException;
 use RingleSoft\LaravelProcessApproval\Exceptions\RequestNotSubmittedException;
+use RingleSoft\LaravelProcessApproval\Exceptions\UnauthorizedApproverException;
 use RingleSoft\LaravelProcessApproval\Models\ProcessApproval;
 use RingleSoft\LaravelProcessApproval\Models\ProcessApprovalFlow;
 use RingleSoft\LaravelProcessApproval\Models\ProcessApprovalFlowStep;
@@ -59,7 +61,7 @@ trait Approvable
                     return $item->toApprovalStatusArray();
                 }),
                 'status' => ((property_exists($model, 'autoSubmit') && $model->autoSubmit) || (method_exists($model, 'enableAutoSubmit') && $model->enableAutoSubmit())) ? ApprovalStatusEnum::SUBMITTED->value : ApprovalStatusEnum::CREATED->value,
-                'creator_id' => Auth::id(),
+                'creator_id' => static::resolveActingUser()?->getAuthIdentifier(),
             ]);
         });
     }
@@ -104,24 +106,46 @@ trait Approvable
     }
 
     /**
+     * The group of approval flows this record follows.
+     * Override this method to give records of the same model different approval steps based on some condition.
+     * The group is resolved once, when the record is created (the steps are then fixed for that record), and it must
+     * match the `group` of a flow created for this model. A `null` group (default) means the default flow of the model.
+     * If no flow exists for the returned group, the default flow is used.
+     *
+     * Call `refreshApprovalSteps()` if the values the group depends on change before the record is submitted.
+     * @return string|null
+     */
+    public function approvalFlowGroup(): ?string
+    {
+        return null;
+    }
+
+    /**
      * Get the flow model of this approvable
+     * @param string|null $group The group of the flow. `null` returns the default flow
      * @return ProcessApprovalFlow|null
      */
-    public static function approvalFlow(): ProcessApprovalFlow|null
+    public static function approvalFlow(?string $group = null): ProcessApprovalFlow|null
     {
         return ProcessApprovalFlow::query()
             ->where('approvable_type', static::getApprovableType())
+            ->forGroup($group)
             ->with('steps.role')
             ->first();
     }
 
     /**
      * Check if this Model requires approval
+     * @param string|null $group The group of the flow. When no flow exists for the group, the default flow is checked
      * @return bool
      */
-    public static function requiresApproval(): bool
+    public static function requiresApproval(?string $group = null): bool
     {
-        $flow = static::approvalFlow();
+        $group = ProcessApprovalFlow::normalizeGroup($group);
+        $flow = $group === null ? static::approvalFlow() : static::approvalFlow($group);
+        if (!$flow && $group !== null) {
+            $flow = static::approvalFlow();
+        }
         if (!$flow) {
             return false;
         }
@@ -153,16 +177,64 @@ trait Approvable
             ->latest();
     }
 
+    /**
+     * Get the steps of the flow that applies to this record (see `approvalFlowGroup()`)
+     * @return array|Collection
+     */
     public function approvalFlowSteps(): array|Collection
     {
+        $group = $this->effectiveApprovalFlowGroup();
         return ProcessApprovalFlowStep::query()
             ->with(['role'])
             ->join('process_approval_flows', 'process_approval_flows.id', 'process_approval_flow_steps.process_approval_flow_id')
             ->where('process_approval_flows.approvable_type', static::getApprovableType())
+            ->when(
+                $group === null,
+                static fn($query) => $query->whereNull('process_approval_flows.group'),
+                static fn($query) => $query->where('process_approval_flows.group', $group)
+            )
             ->select('process_approval_flow_steps.*')
             ->orderBy('order', 'asc')
             ->orderBy('id', 'asc')
             ->get();
+    }
+
+    /**
+     * The group of the flow to use for this record: the group returned by `approvalFlowGroup()`
+     * or null (the default flow) when no flow exists for that group.
+     * @return string|null
+     */
+    protected function effectiveApprovalFlowGroup(): ?string
+    {
+        $group = ProcessApprovalFlow::normalizeGroup($this->approvalFlowGroup());
+        if ($group === null) {
+            return null;
+        }
+        $groupExists = ProcessApprovalFlow::query()
+            ->where('approvable_type', static::getApprovableType())
+            ->forGroup($group)
+            ->exists();
+        return $groupExists ? $group : null;
+    }
+
+    /**
+     * Re-evaluate the flow group of this record and rebuild its approval steps.
+     * The steps of a record are fixed when it is created. Use this when the values that decide
+     * `approvalFlowGroup()` have changed. It is only possible while the record is not yet submitted
+     * and has no approval history.
+     * @return bool True if the steps were rebuilt
+     */
+    public function refreshApprovalSteps(): bool
+    {
+        $status = $this->approvalStatus;
+        if (!$status || $status->status !== ApprovalStatusEnum::CREATED->value || $this->approvals()->exists()) {
+            return false;
+        }
+        $steps = collect($this->approvalFlowSteps())
+            ->map(static fn(ProcessApprovalFlowStep $step) => $step->toApprovalStatusArray())
+            ->values()
+            ->all();
+        return $status->update(['steps' => $steps]);
     }
 
     public static function approved(): Builder
@@ -391,10 +463,10 @@ trait Approvable
         if ($this->isSubmitted()) {
             throw RequestAlreadySubmittedException::create($this);
         }
-        if ($this->approvalStatus->creator_id && $this->approvalStatus->creator_id !== Auth::id()) {
+        $user = $user ?? static::resolveActingUser();
+        if ($this->approvalStatus->creator_id && $this->approvalStatus->creator_id !== $user?->getAuthIdentifier()) {
             throw new RuntimeException('Only the creator can submit the record');
         }
-        $user = $user ?? Auth::user();
         try {
             DB::beginTransaction();
             $approval = ProcessApproval::create([
@@ -446,7 +518,8 @@ trait Approvable
         if ($this->approvalsPaused) {
             throw ApprovalsPausedException::create($this);
         }
-        $user = $user ?? Auth::user();
+        $user = $user ?? static::resolveActingUser();
+        $this->ensureUserCanActOnStep($user, $nextStep);
         try {
             DB::beginTransaction();
             $approval = ProcessApproval::query()->updateOrCreate([
@@ -502,10 +575,11 @@ trait Approvable
         if ($this->approvalsPaused) {
             throw ApprovalsPausedException::create($this);
         }
-        $user = $user ?? Auth::user();
+        $user = $user ?? static::resolveActingUser();
+        $nextStep = $this->nextApprovalStep();
+        $this->ensureUserCanActOnStep($user, $nextStep);
         try {
             DB::beginTransaction();
-            $nextStep = $this->nextApprovalStep();
             $approval = ProcessApproval::create([
                 'approvable_type' => static::getApprovableType(),
                 'approvable_id' => $this->id,
@@ -543,8 +617,9 @@ trait Approvable
         if ($this->approvalsPaused) {
             throw ApprovalsPausedException::create($this);
         }
-        $user = $user ?? Auth::user();
+        $user = $user ?? static::resolveActingUser();
         $nextStep = $this->nextApprovalStep();
+        $this->ensureUserCanActOnStep($user, $nextStep);
         DB::beginTransaction();
         try {
             $approval = ProcessApproval::create([
@@ -586,9 +661,10 @@ trait Approvable
         if ($this->approvalsPaused) {
             throw ApprovalsPausedException::create($this);
         }
-        $user = $user ?? Auth::user();
+        $user = $user ?? static::resolveActingUser();
         $previousStep = $this->previousApprovalStep();
         $nextStep = $this->nextApprovalStep();
+        $this->ensureUserCanActOnStep($user, $nextStep);
         try {
             DB::beginTransaction();
             $approval = ProcessApproval::create([
@@ -643,7 +719,10 @@ trait Approvable
     public function getNextApprovers(): Collection
     {
         $nextStep = $this->nextApprovalStep();
-        return (config('process_approval.users_model'))::role($nextStep?->role)->get();
+        if (!$nextStep) {
+            return new Collection();
+        }
+        return app(RoleResolver::class)->usersWithRole($nextStep, $this);
     }
 
     /**
@@ -654,7 +733,30 @@ trait Approvable
     public function canBeApprovedBy(Authenticatable|null $user): bool|null
     {
         $nextStep = $this->nextApprovalStep();
-        return !$this->approvalsPaused && $this->isSubmitted() && $nextStep && $user?->hasRole($nextStep->role);
+        return !$this->approvalsPaused && $this->isSubmitted() && $nextStep && app(RoleResolver::class)->userHasRole($user, $nextStep, $this);
+    }
+
+    /**
+     * Ensure the user holds the role applicable to the given step
+     * @param Authenticatable|null $user
+     * @param ProcessApprovalFlowStep|null $step
+     * @return void
+     * @throws UnauthorizedApproverException
+     */
+    private function ensureUserCanActOnStep(Authenticatable|null $user, ProcessApprovalFlowStep|null $step): void
+    {
+        if (!$step || !app(RoleResolver::class)->userHasRole($user, $step, $this)) {
+            throw UnauthorizedApproverException::create($this);
+        }
+    }
+
+    /**
+     * Resolve the user acting on this request
+     * @return Authenticatable|null
+     */
+    private static function resolveActingUser(): Authenticatable|null
+    {
+        return app(UserResolver::class)->resolve(request());
     }
 
     /**
@@ -802,14 +904,17 @@ trait Approvable
      * Create approval flow for this record
      * @param array|null $steps lit of roles that should be used as approval steps
      * @param string|null $name Name of the flow
+     * @param string|null $group Group of the flow (see `approvalFlowGroup()`). `null` creates the default flow
      * @return  bool
      * @throws Throwable
      */
-    public static function makeApprovable(array|null $steps = null, string|null $name = null): bool
+    public static function makeApprovable(array|null $steps = null, string|null $name = null, string|null $group = null): bool
     {
         try {
             DB::BeginTransaction();
-            $flow = \RingleSoft\LaravelProcessApproval\Facades\ProcessApproval::createFlow($name ?? Str::title(static::class), static::class);
+            $group = ProcessApprovalFlow::normalizeGroup($group);
+            $flowName = $name ?? Str::title(static::class) . ($group !== null ? " ({$group})" : '');
+            $flow = \RingleSoft\LaravelProcessApproval\Facades\ProcessApproval::createFlow($flowName, static::class, $group);
             if ($steps && count($steps) > 0) {
                 $rolesModel = config('process_approval.roles_model');
                 foreach ($steps as $key => $step) {
