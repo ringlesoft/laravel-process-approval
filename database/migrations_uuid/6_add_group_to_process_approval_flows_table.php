@@ -33,5 +33,6 @@ return new class extends Migration
                 $table->dropColumn('group');
             });
         }
+        \RingleSoft\LaravelProcessApproval\Models\ProcessApprovalFlow::flushGroupSupport();
     }
 };
