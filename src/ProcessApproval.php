@@ -6,6 +6,7 @@ use Exception;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 use RingleSoft\LaravelProcessApproval\Contracts\ProcessApprovalContract;
 use RingleSoft\LaravelProcessApproval\Exceptions\ApprovalFlowDoesNotExistsException;
 use RingleSoft\LaravelProcessApproval\Exceptions\ApprovalFlowExistsException;
@@ -57,6 +58,9 @@ class ProcessApproval implements ProcessApprovalContract
             throw ApprovalFlowModelDoesNotExistsException::create($modelClass);
         }
         $group = ProcessApprovalFlow::normalizeGroup($group);
+        if ($group !== null && !ProcessApprovalFlow::supportsGroups()) {
+            throw new RuntimeException('Flow groups require the `group` column on the flows table. Run `php artisan migrate` (publish the migrations again if you published them).');
+        }
         if (ProcessApprovalFlow::query()
             ->where('approvable_type', trim($modelClass, '\\'))
             ->forGroup($group)
@@ -66,8 +70,7 @@ class ProcessApproval implements ProcessApprovalContract
         return ProcessApprovalFlow::create([
             'name' => $name,
             'approvable_type' => get_class(new $modelClass()),
-            'group' => $group,
-        ]);
+        ] + ($group !== null ? ['group' => $group] : []));
     }
 
     /**

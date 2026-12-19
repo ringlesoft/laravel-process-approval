@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 - Flow groups: a model can have multiple approval flows, each identified by a nullable `group`, and choose the flow of each record by overriding `approvalFlowGroup()`. Flows without a group remain the default flow, so existing setups are unaffected
 - `refreshApprovalSteps()` rebuilds the steps of a record that is not yet submitted after its flow group changed
 - Optional `$group` argument for `createFlow()`, `makeApprovable()`, `approvalFlow()` and `requiresApproval()`, and a `--group` option for `process-approval:flow add`
-- New migration `6_add_group_to_process_approval_flows_table` (run `php artisan migrate`, and publish the migrations again if you published them)
+- New migration `6_add_group_to_process_approval_flows_table`. Until it runs, flow groups are disabled and everything works as before (a warning is logged). Run `php artisan migrate`, and publish the migrations again if you published them
 ### Changed
 - The approval HTTP endpoints always act as the resolved (authenticated) user. The `user_id` request field is ignored, and requests without a user get a 401 response
 - The approval HTTP endpoints only accept a `model_name` that implements `ApprovableModel`

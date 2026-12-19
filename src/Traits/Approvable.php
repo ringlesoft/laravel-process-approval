@@ -189,9 +189,10 @@ trait Approvable
             ->join('process_approval_flows', 'process_approval_flows.id', 'process_approval_flow_steps.process_approval_flow_id')
             ->where('process_approval_flows.approvable_type', static::getApprovableType())
             ->when(
-                $group === null,
-                static fn($query) => $query->whereNull('process_approval_flows.group'),
-                static fn($query) => $query->where('process_approval_flows.group', $group)
+                ProcessApprovalFlow::supportsGroups(),
+                static fn($query) => $group === null
+                    ? $query->whereNull('process_approval_flows.group')
+                    : $query->where('process_approval_flows.group', $group)
             )
             ->select('process_approval_flow_steps.*')
             ->orderBy('order', 'asc')
@@ -207,7 +208,7 @@ trait Approvable
     protected function effectiveApprovalFlowGroup(): ?string
     {
         $group = ProcessApprovalFlow::normalizeGroup($this->approvalFlowGroup());
-        if ($group === null) {
+        if ($group === null || !ProcessApprovalFlow::supportsGroups()) {
             return null;
         }
         $groupExists = ProcessApprovalFlow::query()
