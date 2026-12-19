@@ -593,8 +593,8 @@ It only works for records that are not yet submitted and have no approval histor
 - `FundRequest::approvalFlow('high-value')` returns the flow of a group (without an argument, it returns the default flow).
 - `FundRequest::requiresApproval('high-value')` checks if a group requires approval (falls back to the default flow when the group has no flow).
 
-> **Upgrading:** Flow groups need a new migration (`6_add_group_to_process_approval_flows_table`) that adds a nullable `group` column to `process_approval_flows`. Existing flows keep working and become the default flows.
-> Run `php artisan migrate`. If you published the migrations, publish them again (`--tag=approvals-migrations` or `--tag=approvals-migrations-uuids`) to get the new file.
+> **Upgrading:** Flow groups need a new migration (`6_add_group_to_process_approval_flows_table`). Run `php artisan migrate`, and publish the migrations again (`--tag=approvals-migrations` or `--tag=approvals-migrations-uuids`) if you published them.
+> Existing flows become the default flows. Until the migration runs, groups are disabled and the package works as before (a warning is logged).
 
 ## Multi-Tenancy
 This package supports multi-tenancy by configuring a column in the users table. You can specify the column name using the `multi_tenancy_field` configuration option. 
